@@ -33,7 +33,7 @@ public class SecurityConfig {
             )
 
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/analytics/**", "/ws/**").permitAll()
+                .requestMatchers("/api/analytics/**", "/ws/**", "/dashboard.html").permitAll()
                 .anyRequest().authenticated()
             )
 
