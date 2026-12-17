@@ -36,7 +36,12 @@ public class RecomendacionService {
         this.topico = topico;
     }
 
-    public List<ProductoDto> recomendarPara(String usuarioId) {
+    // Reglas, en este orden de prioridad:
+    //  1) Otros productos de la MISMA CATEGORIA del producto que se esta viendo
+    //  2) Productos que el usuario aun no ha visto, de sus categorias favoritas
+    //     (puntaje por categoria = vistas + 3 * agregados al carrito)
+    //  3) Los mas populares de toda la tienda (para completar)
+    public List<ProductoDto> recomendarPara(String usuarioId, Long productoActualId) {
 
         List<ProductoDto> catalogo = obtenerCatalogo();
 
@@ -46,10 +51,20 @@ public class RecomendacionService {
             popularidad.put(numeroL(fila, "productoId"), puntaje(fila));
         }
 
-        // Preferencias del usuario: puntaje por categoria y productos ya vistos
+        // Producto que el usuario esta viendo ahora (si lo informa el frontend)
+        ProductoDto actual = null;
+        if (productoActualId != null) {
+            for (ProductoDto p : catalogo) {
+                if (productoActualId.equals(p.id())) {
+                    actual = p;
+                    break;
+                }
+            }
+        }
+
+        // Historial del usuario: puntaje por categoria y productos que ya vio
         Map<String, Double> porCategoria = new HashMap<>();
         Set<Long> vistos = new HashSet<>();
-
         if (usuarioId != null && !usuarioId.isBlank()) {
             for (Map<String, AttributeValue> fila : repo.interaccionesDeUsuario(usuarioId)) {
                 vistos.add(numeroL(fila, "productoId"));
@@ -60,27 +75,57 @@ public class RecomendacionService {
             }
         }
 
-        // 1) Productos no vistos de las categorias favoritas del usuario
-        List<ProductoDto> resultado = new ArrayList<>(catalogo.stream()
-                .filter(p -> !vistos.contains(p.id()))
-                .filter(p -> porCategoria.containsKey(p.categoria()))
-                .sorted(Comparator
-                        .comparingDouble((ProductoDto p) -> porCategoria.get(p.categoria())).reversed()
-                        .thenComparing(p -> -popularidad.getOrDefault(p.id(), 0.0)))
-                .limit(MAXIMO)
-                .toList());
+        List<ProductoDto> resultado = new ArrayList<>();
+        Set<Long> incluidos = new HashSet<>();
+        if (actual != null) {
+            incluidos.add(actual.id());
+        }
 
-        // 2) Si faltan, se completa con los mas populares (sin repetir)
-        if (resultado.size() < MAXIMO) {
-            Set<Long> ya = new HashSet<>();
-            resultado.forEach(p -> ya.add(p.id()));
-
+        // 1) Misma categoria que el producto actual (primero los no vistos, luego los mas populares)
+        if (actual != null && actual.categoria() != null) {
+            final String categoriaActual = actual.categoria();
+            final Set<Long> vistosFinal = vistos;
             catalogo.stream()
-                    .filter(p -> !ya.contains(p.id()))
+                    .filter(p -> categoriaActual.equals(p.categoria()))
+                    .filter(p -> !incluidos.contains(p.id()))
+                    .sorted(Comparator
+                            .comparingInt((ProductoDto p) -> vistosFinal.contains(p.id()) ? 1 : 0)
+                            .thenComparing(p -> -popularidad.getOrDefault(p.id(), 0.0)))
+                    .limit(MAXIMO)
+                    .forEach(p -> {
+                        resultado.add(p);
+                        incluidos.add(p.id());
+                    });
+        }
+
+        // 2) Categorias favoritas del usuario, productos que aun no ha visto
+        if (resultado.size() < MAXIMO) {
+            final Set<Long> vistosFinal = vistos;
+            catalogo.stream()
+                    .filter(p -> !incluidos.contains(p.id()))
+                    .filter(p -> !vistosFinal.contains(p.id()))
+                    .filter(p -> porCategoria.containsKey(p.categoria()))
+                    .sorted(Comparator
+                            .comparingDouble((ProductoDto p) -> porCategoria.get(p.categoria())).reversed()
+                            .thenComparing(p -> -popularidad.getOrDefault(p.id(), 0.0)))
+                    .limit(MAXIMO - resultado.size())
+                    .forEach(p -> {
+                        resultado.add(p);
+                        incluidos.add(p.id());
+                    });
+        }
+
+        // 3) Si aun faltan, los mas populares de la tienda
+        if (resultado.size() < MAXIMO) {
+            catalogo.stream()
+                    .filter(p -> !incluidos.contains(p.id()))
                     .sorted(Comparator.comparingDouble(
                             (ProductoDto p) -> popularidad.getOrDefault(p.id(), 0.0)).reversed())
                     .limit(MAXIMO - resultado.size())
-                    .forEach(resultado::add);
+                    .forEach(p -> {
+                        resultado.add(p);
+                        incluidos.add(p.id());
+                    });
         }
 
         publicar(usuarioId, resultado);

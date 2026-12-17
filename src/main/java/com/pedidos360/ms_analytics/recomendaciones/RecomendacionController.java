@@ -4,6 +4,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -18,10 +19,14 @@ public class RecomendacionController {
         this.service = service;
     }
 
-    // Publico: con token recomienda segun el usuario; sin token, los mas populares
+    // Publico. Parametro opcional productoId = producto que se esta viendo:
+    // se recomiendan primero otros de su misma categoria.
+    // Con token tambien usa el historial del usuario; sin token, los mas populares.
     @GetMapping("/recomendaciones")
-    public List<ProductoDto> recomendaciones(@AuthenticationPrincipal Jwt jwt) {
-        return service.recomendarPara(usuarioDesde(jwt));
+    public List<ProductoDto> recomendaciones(
+            @RequestParam(required = false) Long productoId,
+            @AuthenticationPrincipal Jwt jwt) {
+        return service.recomendarPara(usuarioDesde(jwt), productoId);
     }
 
     // Mismo criterio que ms-productos y ms-carrito para identificar al usuario
